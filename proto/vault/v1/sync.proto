@@ -1,0 +1,84 @@
+syntax = "proto3";
+package vault.v1;
+
+option go_package = "vault/internal/infra/gen/proto/vault/v1;vaultv1";
+
+enum RecordType {
+  RECORD_TYPE_UNSPECIFIED = 0;
+  RECORD_TYPE_IDENTITY_GROUP = 1;
+  RECORD_TYPE_APPLICATION = 2;
+  RECORD_TYPE_CHANGE_HISTORY = 3;
+}
+
+enum ConflictReason {
+  CONFLICT_REASON_UNSPECIFIED = 0;
+  CONFLICT_REASON_VERSION_MISMATCH = 1;
+  CONFLICT_REASON_PARENT_DELETED = 2;
+  CONFLICT_REASON_NOT_FOUND = 3;
+}
+
+message EncryptedRecord {
+  string id = 1;
+  RecordType record_type = 2;
+  string parent_id = 3;
+  bytes identity_blind_index = 4;
+  bytes ciphertext = 5;
+  bytes nonce = 6;
+  uint32 aad_version = 7;
+  int64 version = 8;
+  int64 sync_version = 9;
+  bool is_deleted = 10;
+  int64 deleted_at_unix = 11;
+  int64 created_at_unix = 12;
+  int64 updated_at_unix = 13;
+}
+
+message PullDeltaRequest {
+  int64 since_sync_version = 1;
+  repeated bytes identity_blind_indexes = 2;
+  bool include_change_history = 3;
+  uint32 limit = 4;
+}
+
+message PullDeltaResponse {
+  repeated EncryptedRecord records = 1;
+  int64 page_cursor_sync_version = 2;
+  int64 latest_sync_version = 3;
+  bool has_more = 4;
+}
+
+message SyncMutation {
+  string id = 1;
+  RecordType record_type = 2;
+  string parent_id = 3;
+  bytes identity_blind_index = 4;
+  bytes ciphertext = 5;
+  bytes nonce = 6;
+  uint32 aad_version = 7;
+  int64 base_version = 8;
+  bool is_deleted = 9;
+}
+
+message PushMutationsRequest {
+  repeated SyncMutation mutations = 1;
+  bool atomic_batch = 2;
+}
+
+message AppliedMutation {
+  string id = 1;
+  int64 new_version = 2;
+  int64 new_sync_version = 3;
+}
+
+message ConflictItem {
+  string id = 1;
+  int64 expected_version = 2;
+  ConflictReason reason = 3;
+  EncryptedRecord server_record = 4;
+}
+
+message PushMutationsResponse {
+  repeated AppliedMutation applied = 1;
+  repeated ConflictItem conflicts = 2;
+  int64 latest_sync_version = 3;
+}

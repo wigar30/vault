@@ -1,0 +1,221 @@
+@import "./fonts.css";
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  --v-surface: #FFFFFF;
+  --v-on-surface: #141414;
+  --v-on-surface-variant: #666666;
+  --v-primary: #141414;
+  --v-on-primary: #FFFFFF;
+  --v-primary-container: #F2F2F2;
+  --v-on-primary-container: #141414;
+  --v-secondary-container: #F5F5F5;
+  --v-on-secondary-container: #4A4A4A;
+  --v-surface-container-lowest: #FFFFFF;
+  --v-surface-container-low: #F9F9F9;
+  --v-surface-container: #F2F2F2;
+  --v-surface-container-high: #EAEAEA;
+  --v-outline: #8A8A8A;
+  --v-outline-variant: #E6E6E6;
+  --v-inverse-surface: #141414;
+  --v-inverse-on-surface: #FFFFFF;
+  --v-error: #B83B3B;
+  --v-on-error: #FFFFFF;
+  --v-error-container: #FDF2F2;
+  --v-on-error-container: #8F2626;
+  --v-scrim: rgba(0, 0, 0, 0.4);
+}
+
+.dark {
+  --v-surface: #131313;
+  --v-on-surface: #FFFFFF;
+  --v-on-surface-variant: #9A9A9A;
+  --v-primary: #FFFFFF;
+  --v-on-primary: #131313;
+  --v-primary-container: #242424;
+  --v-on-primary-container: #FFFFFF;
+  --v-secondary-container: #1E1E1E;
+  --v-on-secondary-container: #D4D4D4;
+  --v-surface-container-lowest: #0E0E0E;
+  --v-surface-container-low: #1A1A1A;
+  --v-surface-container: #222222;
+  --v-surface-container-high: #2C2C2C;
+  --v-outline: #737373;
+  --v-outline-variant: #262626;
+  --v-inverse-surface: #FFFFFF;
+  --v-inverse-on-surface: #131313;
+  --v-error: #E06C6C;
+  --v-on-error: #1A0505;
+  --v-error-container: #2E1515;
+  --v-on-error-container: #F5B8B8;
+  --v-scrim: rgba(0, 0, 0, 0.6);
+}
+
+@theme {
+  --font-sans: "Manrope", system-ui, -apple-system, sans-serif;
+
+  --color-surface: var(--v-surface);
+  --color-on-surface: var(--v-on-surface);
+  --color-on-surface-variant: var(--v-on-surface-variant);
+  --color-primary: var(--v-primary);
+  --color-on-primary: var(--v-on-primary);
+  --color-primary-container: var(--v-primary-container);
+  --color-on-primary-container: var(--v-on-primary-container);
+  --color-secondary-container: var(--v-secondary-container);
+  --color-on-secondary-container: var(--v-on-secondary-container);
+  --color-surface-container-lowest: var(--v-surface-container-lowest);
+  --color-surface-container-low: var(--v-surface-container-low);
+  --color-surface-container: var(--v-surface-container);
+  --color-surface-container-high: var(--v-surface-container-high);
+  --color-outline: var(--v-outline);
+  --color-outline-variant: var(--v-outline-variant);
+  --color-inverse-surface: var(--v-inverse-surface);
+  --color-inverse-on-surface: var(--v-inverse-on-surface);
+  --color-error: var(--v-error);
+  --color-on-error: var(--v-on-error);
+  --color-error-container: var(--v-error-container);
+  --color-on-error-container: var(--v-on-error-container);
+  --color-scrim: var(--v-scrim);
+
+  --spacing-page-margin: 20px;
+  --spacing-group-gap: 36px;
+  --spacing-section-gap: 40px;
+
+  --radius-sm: 6px;
+  --radius-DEFAULT: 10px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-sheet: 20px;
+}
+
+@layer base {
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--v-surface);
+    color: var(--v-on-surface);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+/* Exact Stitch Typography Scale */
+.text-headline-lg {
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.text-headline-md {
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.text-title-md {
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.text-body-lg {
+  font-size: 15px;
+  line-height: 22px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.text-body-md {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.text-label-md {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+}
+.text-label-sm {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+}
+.text-credential-value {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+.text-pin-value {
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+.text-numpad-key {
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 400;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+
+/* Stitch Motion */
+@keyframes vault-shake {
+  10%, 90% { transform: translate3d(-2px, 0, 0); }
+  20%, 80% { transform: translate3d(4px, 0, 0); }
+  30%, 50%, 70% { transform: translate3d(-7px, 0, 0); }
+  40%, 60% { transform: translate3d(7px, 0, 0); }
+}
+
+.animate-shake {
+  animation: vault-shake 320ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+@keyframes vault-sheet-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 24px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-sheet-enter {
+  animation: vault-sheet-enter 250ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+@keyframes vault-toast-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.animate-toast-in {
+  animation: vault-toast-in 150ms ease-out both;
+}

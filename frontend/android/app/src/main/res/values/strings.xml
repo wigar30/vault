@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Vault</string>
+    <string name="title_activity_main">Vault</string>
+    <string name="package_name">dev.wigar.vault</string>
+    <string name="custom_url_scheme">dev.wigar.vault</string>
+</resources>
