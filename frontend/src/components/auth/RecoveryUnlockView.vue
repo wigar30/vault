@@ -15,7 +15,7 @@ const canUsePasskey = computed(
 )
 
 async function handleUnlock(): Promise<void> {
-  if (session.isNative) {
+  if (session.isNative && !session.isLocalOnlyMode) {
     session.updateServerUrl(serverUrlInput.value)
   }
   if (!recoveryInput.value.trim()) return
@@ -73,7 +73,7 @@ async function handlePasskey(): Promise<void> {
         </div>
 
         <form class="flex flex-col gap-4" @submit.prevent="handleUnlock">
-          <div v-if="session.isNative" class="flex flex-col gap-1.5">
+          <div v-if="session.isNative && !session.isLocalOnlyMode" class="flex flex-col gap-1.5">
             <label for="unlock-server-url" class="text-label-md text-on-surface-variant">
               Server URL (HTTPS)
             </label>
@@ -133,8 +133,22 @@ async function handlePasskey(): Promise<void> {
           </button>
         </div>
 
+        <div v-if="session.isNative && !session.isLocalOnlyMode && !session.isBootstrapped" class="mt-4 text-center">
+          <button
+            type="button"
+            class="text-label-md text-on-surface-variant hover:text-on-surface transition-colors duration-100"
+            @click="session.openNativeSetup()"
+          >
+            Back to setup options
+          </button>
+        </div>
+
         <p class="text-label-sm text-on-surface-variant text-center mt-6">
-          Keys remain in RAM only. Closing this tab locks Vault immediately.
+          {{
+            session.isNative
+              ? 'Encrypted on this device. Keys remain in RAM only while unlocked.'
+              : 'Keys remain in RAM only. Closing this tab locks Vault immediately.'
+          }}
         </p>
       </section>
     </main>

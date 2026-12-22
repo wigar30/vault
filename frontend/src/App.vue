@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import NativeSetupView from '@/components/auth/NativeSetupView.vue'
 import PinLockOverlay from '@/components/auth/PinLockOverlay.vue'
 import PinSetupModal from '@/components/auth/PinSetupModal.vue'
 import RecoveryBootstrapView from '@/components/auth/RecoveryBootstrapView.vue'
@@ -250,6 +251,9 @@ onMounted(() => {
     <p class="text-body-md text-on-surface-variant">Loading Vault...</p>
   </div>
 
+  <!-- First-Time Capacitor APK Onboarding (Offline Local vs Server Sync) -->
+  <NativeSetupView v-else-if="session.phase === 'apk-setup'" />
+
   <!-- Bootstrap (First-Time Generated 256-bit Recovery Key) -->
   <RecoveryBootstrapView v-else-if="session.phase === 'bootstrap'" />
 
@@ -342,7 +346,7 @@ onMounted(() => {
 
       <!-- Offline / Pending Sync Outbox Banner (Capacitor APK offline-first) -->
       <div
-        v-if="!session.isOnline || vault.pendingOutboxCount > 0"
+        v-if="!session.isLocalOnlyMode && (!session.isOnline || vault.pendingOutboxCount > 0)"
         class="mb-4 rounded-[10px] bg-secondary-container text-on-secondary-container px-3.5 py-2 text-label-sm flex items-center justify-between gap-2"
         role="status"
       >
@@ -406,7 +410,7 @@ onMounted(() => {
         :groups="vault.filteredGroups"
         :edit-mode="editMode"
         :reorder-mode="reorderMode"
-        :show-sync-toggle="session.isNative"
+        :show-sync-toggle="session.isNative && !session.isLocalOnlyMode"
         :disabled-sync-group-ids="vault.disabledSyncGroupIds"
         @edit-identity="openEditIdentity"
         @delete-group="(group) => (deleteTarget = { kind: 'group', group })"

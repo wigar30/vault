@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import VaultIcon from '@/components/common/VaultIcon.vue'
 import { useVaultClipboard } from '@/composables/useVaultClipboard'
 import { generateRecoveryKey } from '@/services/crypto'
@@ -15,6 +15,7 @@ const confirmedSaved = ref(false)
 const bootstrapToken = ref('')
 const serverUrlInput = ref(session.serverUrl)
 const localError = ref('')
+const isLocalMode = computed(() => session.isNative && session.isLocalOnlyMode)
 
 function regenerate(): void {
   const generated = generateRecoveryKey()
@@ -29,12 +30,16 @@ onMounted(() => {
 
 async function handleCreate(): Promise<void> {
   localError.value = ''
-  if (session.isNative) {
-    session.updateServerUrl(serverUrlInput.value)
-  }
   if (!confirmedSaved.value) {
     localError.value = 'Please confirm you saved your Recovery Key.'
     return
+  }
+  if (isLocalMode.value) {
+    await session.bootstrapLocalVault(recoveryKey.value)
+    return
+  }
+  if (session.isNative) {
+    session.updateServerUrl(serverUrlInput.value)
   }
   if (!bootstrapToken.value.trim()) {
     localError.value = 'Setup bootstrap token is required.'
@@ -60,9 +65,15 @@ async function handleCreate(): Promise<void> {
       </header>
 
       <section class="flex-1 flex flex-col justify-center">
-        <h1 class="text-headline-md text-on-surface mb-2">Initialize Vault</h1>
+        <h1 class="text-headline-md text-on-surface mb-2">
+          {{ isLocalMode ? 'Create Local Vault' : 'Initialize Vault' }}
+        </h1>
         <p class="text-body-md text-on-surface-variant mb-6">
-          Save this generated 256-bit Recovery Key offline. It is the master fallback to unlock your encrypted Vault.
+          {{
+            isLocalMode
+              ? 'Save this generated 256-bit Recovery Key offline. Your credentials stay encrypted locally on this device.'
+              : 'Save this generated 256-bit Recovery Key offline. It is the master fallback to unlock your encrypted Vault.'
+          }}
         </p>
 
         <div class="rounded-[12px] bg-surface-container-low border border-outline-variant p-4 mb-4">
@@ -104,7 +115,7 @@ async function handleCreate(): Promise<void> {
           <span class="text-body-md text-on-surface">I have saved my Recovery Key</span>
         </label>
 
-        <div v-if="session.isNative" class="flex flex-col gap-1.5 mb-4">
+        <div v-if="session.isNative && !isLocalMode" class="flex flex-col gap-1.5 mb-4">
           <label for="bootstrap-server-url" class="text-label-md text-on-surface-variant">
             Server URL (HTTPS)
           </label>
@@ -120,7 +131,7 @@ async function handleCreate(): Promise<void> {
           />
         </div>
 
-        <div class="flex flex-col gap-1.5 mb-5">
+        <div v-if="!isLocalMode" class="flex flex-col gap-1.5 mb-5">
           <label for="bootstrap-token-input" class="text-label-md text-on-surface-variant">
             Setup Bootstrap Token
           </label>
@@ -146,8 +157,24 @@ async function handleCreate(): Promise<void> {
           class="w-full h-12 rounded-[10px] bg-primary text-on-primary text-body-md font-medium hover:opacity-90 active:scale-[0.99] transition-all disabled:opacity-50"
           @click="handleCreate"
         >
-          {{ session.busy ? 'Creating Vault...' : 'Create Vault' }}
+          {{
+            session.busy
+              ? 'Creating Vault...'
+              : isLocalMode
+                ? 'Create Local Vault'
+                : 'Create Vault'
+          }}
         </button>
+
+        <div v-if="session.isNative" class="mt-4 text-center">
+          <button
+            type="button"
+            class="text-label-md text-on-surface-variant hover:text-on-surface transition-colors duration-100"
+            @click="session.openNativeSetup()"
+          >
+            Back to setup options
+          </button>
+        </div>
 
         <p class="text-label-sm text-on-surface-variant text-center mt-5">
           Recovery Key cannot be reset. Losing it means permanent data loss.

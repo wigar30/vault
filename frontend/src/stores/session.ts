@@ -8,6 +8,8 @@ import {
   createCapacitorKeystoreProvider,
 } from '@/services/crypto/capacitorKeystoreProvider'
 import {
+  base64UrlToBytes,
+  bytesToBase64Url,
   createWebRamCryptoProvider,
   deriveServerPinKeys,
   deriveVaultSubkeys,
@@ -28,6 +30,7 @@ import { useVaultStore } from './vault'
 
 export type SessionPhase =
   | 'loading'
+  | 'apk-setup'
   | 'bootstrap'
   | 'recovery-unlock'
   | 'passkey-offer'
@@ -42,7 +45,57 @@ export interface ActiveCryptoSession {
   kIdx: Uint8Array
 }
 
+interface ApkLocalVaultMeta {
+  vaultId: string
+  recoverySaltB64Url: string
+  wrappedMkRecoveryB64Url: string
+  kdfParams: KdfParamsConfig
+  mode: 'local' | 'server'
+}
+
 const APK_VAULT_ID_KEY = 'vault_apk_vault_id'
+const APK_LOCAL_META_KEY = 'vault_apk_local_meta'
+
+function readApkLocalMeta(): ApkLocalVaultMeta | null {
+  try {
+    const raw = window.localStorage.getItem(APK_LOCAL_META_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as Partial<ApkLocalVaultMeta>
+    if (
+      !parsed ||
+      typeof parsed.vaultId !== 'string' ||
+      !parsed.vaultId ||
+      typeof parsed.recoverySaltB64Url !== 'string' ||
+      typeof parsed.wrappedMkRecoveryB64Url !== 'string' ||
+      !parsed.kdfParams ||
+      (parsed.mode !== 'local' && parsed.mode !== 'server')
+    ) {
+      return null
+    }
+    return {
+      vaultId: parsed.vaultId,
+      recoverySaltB64Url: parsed.recoverySaltB64Url,
+      wrappedMkRecoveryB64Url: parsed.wrappedMkRecoveryB64Url,
+      kdfParams: {
+        algorithm: 'argon2id',
+        memoryKiB: parsed.kdfParams.memoryKiB || RECOVERY_KDF_PARAMS.memoryKiB,
+        iterations: parsed.kdfParams.iterations || RECOVERY_KDF_PARAMS.iterations,
+        parallelism: parsed.kdfParams.parallelism || RECOVERY_KDF_PARAMS.parallelism,
+      },
+      mode: parsed.mode,
+    }
+  } catch {
+    return null
+  }
+}
+
+function saveApkLocalMeta(meta: ApkLocalVaultMeta): void {
+  try {
+    window.localStorage.setItem(APK_LOCAL_META_KEY, JSON.stringify(meta))
+  } catch {
+    // Ignore storage errors.
+  }
+}
 
 // Non-reactive module-scoped secret holders (never placed in Pinia reactive state or browser storage).
 let api: VaultApiClient = createProtoClient(getApiBaseUrl())
@@ -92,6 +145,7 @@ export const useSessionStore = defineStore('session', () => {
   const webAuthnPrfSupported = ref(false)
   const isNative = ref(isCapacitorNative())
   const isOnline = ref(true)
+  const isLocalOnlyMode = ref(false)
   const serverUrl = ref(getApiBaseUrl())
 
   function getApiClient(): VaultApiClient {
@@ -150,20 +204,125 @@ export const useSessionStore = defineStore('session', () => {
     }
   }
 
+  function applyServerMeta(meta: Awaited<ReturnType<VaultApiClient['getMeta']>>): void {
+    isBootstrapped.value = meta.isBootstrapped
+    if (!meta.isBootstrapped) {
+      phase.value = 'bootstrap'
+      return
+    }
+    vaultId.value = meta.vaultId
+    recoverySalt.value = meta.recoverySalt
+    if (meta.kdfParams) {
+      kdfParams.value = {
+        algorithm: 'argon2id',
+        memoryKiB: meta.kdfParams.memoryKib || RECOVERY_KDF_PARAMS.memoryKiB,
+        iterations: meta.kdfParams.iterations || RECOVERY_KDF_PARAMS.iterations,
+        parallelism: meta.kdfParams.parallelism || RECOVERY_KDF_PARAMS.parallelism,
+      }
+    }
+    passkeyHints.value = meta.passkeyHints.map((h) => ({
+      credentialId: new Uint8Array(h.credentialId),
+      prfSalt: new Uint8Array(h.prfSalt),
+    }))
+    hasPin.value = meta.hasPin
+    pinSalt.value = new Uint8Array(meta.pinSalt)
+    pinMaxAttempts.value = meta.pinMaxAttempts || MAX_PIN_ATTEMPTS
+    pinRemainingAttempts.value = meta.hasPin ? meta.pinRemainingAttempts : 0
+    hasActivePinWrapper.value = meta.hasPin
+
+    phase.value = meta.hasPin ? 'pin-lock' : 'recovery-unlock'
+  }
+
+  function openNativeSetup(): void {
+    if (!isCapacitorNative()) return
+    errorMessage.value = ''
+    isLocalOnlyMode.value = false
+    phase.value = 'apk-setup'
+  }
+
+  function startLocalOfflineBootstrap(): void {
+    errorMessage.value = ''
+    updateServerUrl('')
+    isLocalOnlyMode.value = true
+    phase.value = 'bootstrap'
+  }
+
+  async function connectServerAndDetect(rawUrl: string): Promise<boolean> {
+    const cleaned = rawUrl.trim().replace(/\/+$/, '')
+    if (!cleaned || !cleaned.startsWith('https://')) {
+      errorMessage.value = 'Server URL must start with https://'
+      return false
+    }
+    busy.value = true
+    errorMessage.value = ''
+    try {
+      updateServerUrl(cleaned)
+      isLocalOnlyMode.value = false
+      const [meta, prfSupported] = await Promise.all([
+        api.getMeta(),
+        cryptoProvider.isWebAuthnPrfSupported(),
+      ])
+      webAuthnPrfSupported.value = prfSupported
+      applyServerMeta(meta)
+      return true
+    } catch (err) {
+      errorMessage.value = err instanceof Error ? err.message : 'Unable to reach Vault server.'
+      phase.value = 'apk-setup'
+      return false
+    } finally {
+      busy.value = false
+    }
+  }
+
   async function init(): Promise<void> {
     phase.value = 'loading'
     errorMessage.value = ''
     await ensureNativeRuntime()
 
-    // On Capacitor Android APK, if hardware-backed PIN exists, allow offline cold-start PIN unlock.
+    // On Capacitor Android APK, prefer offline-capable local vault / hardware-backed PIN cold-start.
     if (isCapacitorNative()) {
-      const savedVaultId = window.localStorage.getItem(APK_VAULT_ID_KEY) ?? ''
+      const localMeta = readApkLocalMeta()
+      const savedVaultId = localMeta?.vaultId || window.localStorage.getItem(APK_VAULT_ID_KEY) || ''
       if (savedVaultId && (await checkHardwarePinAvailable(savedVaultId))) {
         vaultId.value = savedVaultId
         isBootstrapped.value = true
         hasPin.value = true
         hasActivePinWrapper.value = true
+        isLocalOnlyMode.value = localMeta?.mode === 'local' || !serverUrl.value
+        if (localMeta) {
+          recoverySalt.value = base64UrlToBytes(localMeta.recoverySaltB64Url)
+          kdfParams.value = { ...localMeta.kdfParams }
+        }
         phase.value = 'pin-lock'
+        return
+      }
+
+      if (localMeta) {
+        vaultId.value = localMeta.vaultId
+        isBootstrapped.value = true
+        recoverySalt.value = base64UrlToBytes(localMeta.recoverySaltB64Url)
+        kdfParams.value = { ...localMeta.kdfParams }
+        hasPin.value = false
+        hasActivePinWrapper.value = false
+        isLocalOnlyMode.value = localMeta.mode === 'local' || !serverUrl.value
+        if (localMeta.mode === 'server' && serverUrl.value) {
+          try {
+            const meta = await api.getMeta()
+            if (meta.isBootstrapped) {
+              applyServerMeta(meta)
+              return
+            }
+          } catch {
+            // Stay ready for offline recovery unlock.
+          }
+        }
+        phase.value = 'recovery-unlock'
+        return
+      }
+
+      if (!serverUrl.value) {
+        isLocalOnlyMode.value = false
+        phase.value = 'apk-setup'
         return
       }
     }
@@ -174,35 +333,63 @@ export const useSessionStore = defineStore('session', () => {
         cryptoProvider.isWebAuthnPrfSupported(),
       ])
       webAuthnPrfSupported.value = prfSupported
-      isBootstrapped.value = meta.isBootstrapped
-      if (!meta.isBootstrapped) {
-        phase.value = 'bootstrap'
-        return
-      }
-      vaultId.value = meta.vaultId
-      recoverySalt.value = meta.recoverySalt
-      if (meta.kdfParams) {
-        kdfParams.value = {
-          algorithm: 'argon2id',
-          memoryKiB: meta.kdfParams.memoryKib || RECOVERY_KDF_PARAMS.memoryKiB,
-          iterations: meta.kdfParams.iterations || RECOVERY_KDF_PARAMS.iterations,
-          parallelism: meta.kdfParams.parallelism || RECOVERY_KDF_PARAMS.parallelism,
-        }
-      }
-      passkeyHints.value = meta.passkeyHints.map((h) => ({
-        credentialId: new Uint8Array(h.credentialId),
-        prfSalt: new Uint8Array(h.prfSalt),
-      }))
-      hasPin.value = meta.hasPin
-      pinSalt.value = new Uint8Array(meta.pinSalt)
-      pinMaxAttempts.value = meta.pinMaxAttempts || MAX_PIN_ATTEMPTS
-      pinRemainingAttempts.value = meta.hasPin ? meta.pinRemainingAttempts : 0
-      hasActivePinWrapper.value = meta.hasPin
-
-      phase.value = meta.hasPin ? 'pin-lock' : 'recovery-unlock'
+      applyServerMeta(meta)
     } catch (err) {
       errorMessage.value = err instanceof Error ? err.message : 'Unable to reach Vault server.'
       phase.value = 'recovery-unlock'
+    }
+  }
+
+  async function bootstrapLocalVault(recoveryKey: string): Promise<boolean> {
+    busy.value = true
+    errorMessage.value = ''
+    let kek: Uint8Array | null = null
+    let mk: Uint8Array | null = null
+    try {
+      const newVaultId = crypto.randomUUID()
+      const salt = randomBytes(16)
+      mk = randomBytes(32)
+
+      kek = await cryptoProvider.deriveRecoveryKeyKEK(recoveryKey, salt, RECOVERY_KDF_PARAMS)
+      const wrappedMk = await cryptoProvider.wrapMasterKeyWithRecoveryKey(mk, kek, newVaultId)
+
+      saveApkLocalMeta({
+        vaultId: newVaultId,
+        recoverySaltB64Url: bytesToBase64Url(salt),
+        wrappedMkRecoveryB64Url: bytesToBase64Url(wrappedMk),
+        kdfParams: { ...RECOVERY_KDF_PARAMS },
+        mode: 'local',
+      })
+      window.localStorage.setItem(APK_VAULT_ID_KEY, newVaultId)
+
+      const subkeys = await deriveVaultSubkeys(mk, newVaultId)
+      zeroActiveKeys()
+      activeMk = mk
+      mk = null
+      activeKEnc = subkeys.kEnc
+      activeKIdx = subkeys.kIdx
+      activeSessionToken = ''
+
+      vaultId.value = newVaultId
+      isBootstrapped.value = true
+      isLocalOnlyMode.value = true
+      recoverySalt.value = salt
+      kdfParams.value = { ...RECOVERY_KDF_PARAMS }
+      hasPin.value = false
+      pinRemainingAttempts.value = MAX_PIN_ATTEMPTS
+      pinFailedAttempts.value = 0
+      pinLockoutUntil.value = 0
+      hasActivePinWrapper.value = false
+
+      phase.value = 'pin-setup'
+      return true
+    } catch (err) {
+      zeroActiveKeys()
+      errorMessage.value = err instanceof Error ? err.message : 'Failed to initialize local Vault.'
+      return false
+    } finally {
+      zeroBytes(kek, mk)
+      busy.value = false
     }
   }
 
@@ -248,8 +435,16 @@ export const useSessionStore = defineStore('session', () => {
       vaultId.value = newVaultId
       if (isCapacitorNative()) {
         window.localStorage.setItem(APK_VAULT_ID_KEY, newVaultId)
+        saveApkLocalMeta({
+          vaultId: newVaultId,
+          recoverySaltB64Url: bytesToBase64Url(salt),
+          wrappedMkRecoveryB64Url: bytesToBase64Url(wrappedMk),
+          kdfParams: { ...RECOVERY_KDF_PARAMS },
+          mode: 'server',
+        })
       }
       isBootstrapped.value = true
+      isLocalOnlyMode.value = false
       recoverySalt.value = salt
       kdfParams.value = { ...RECOVERY_KDF_PARAMS }
       hasPin.value = false
@@ -331,6 +526,42 @@ export const useSessionStore = defineStore('session', () => {
     let authKey: Uint8Array | null = null
     let mk: Uint8Array | null = null
     try {
+      // Offline / local-only recovery path on Capacitor Android APK.
+      if (isCapacitorNative() && (isLocalOnlyMode.value || !serverUrl.value || !isOnline.value)) {
+        const localMeta = readApkLocalMeta()
+        if (!localMeta) {
+          errorMessage.value = 'No local vault metadata found.'
+          return false
+        }
+        const localSalt = base64UrlToBytes(localMeta.recoverySaltB64Url)
+        const localWrapped = base64UrlToBytes(localMeta.wrappedMkRecoveryB64Url)
+        kek = await cryptoProvider.deriveRecoveryKeyKEK(recoveryKey, localSalt, localMeta.kdfParams)
+        mk = await cryptoProvider.unwrapMasterKeyWithRecoveryKey(localWrapped, kek, localMeta.vaultId)
+
+        const subkeys = await deriveVaultSubkeys(mk, localMeta.vaultId)
+        zeroActiveKeys()
+        activeMk = mk
+        mk = null
+        activeKEnc = subkeys.kEnc
+        activeKIdx = subkeys.kIdx
+        activeSessionToken = ''
+        vaultId.value = localMeta.vaultId
+        isBootstrapped.value = true
+        recoverySalt.value = localSalt
+        kdfParams.value = { ...localMeta.kdfParams }
+        isLocalOnlyMode.value = localMeta.mode === 'local' || !serverUrl.value
+        pinFailedAttempts.value = 0
+        pinLockoutUntil.value = 0
+
+        await useVaultStore().fullSync()
+
+        const hwPin = await checkHardwarePinAvailable(localMeta.vaultId)
+        hasPin.value = hwPin
+        hasActivePinWrapper.value = hwPin
+        phase.value = hwPin ? 'unlocked' : 'pin-setup'
+        return true
+      }
+
       if (!vaultId.value || recoverySalt.value.byteLength !== 16) {
         await init()
         if (!isBootstrapped.value) return false
@@ -347,8 +578,16 @@ export const useSessionStore = defineStore('session', () => {
       activeKEnc = subkeys.kEnc
       activeKIdx = subkeys.kIdx
       activeSessionToken = res.sessionToken
+      isLocalOnlyMode.value = false
       if (isCapacitorNative()) {
         window.localStorage.setItem(APK_VAULT_ID_KEY, vaultId.value)
+        saveApkLocalMeta({
+          vaultId: vaultId.value,
+          recoverySaltB64Url: bytesToBase64Url(recoverySalt.value),
+          wrappedMkRecoveryB64Url: bytesToBase64Url(res.wrappedMkRecovery),
+          kdfParams: { ...kdfParams.value },
+          mode: 'server',
+        })
       }
       pinFailedAttempts.value = 0
       pinLockoutUntil.value = 0
@@ -412,29 +651,35 @@ export const useSessionStore = defineStore('session', () => {
   }
 
   async function persistPinToServerAndDevice(pin: string): Promise<void> {
-    if (!activeMk || !activeSessionToken || !vaultId.value) {
+    if (!activeMk || !vaultId.value) {
       throw new Error('Vault session is not active.')
     }
-    const newSalt = randomBytes(16)
+    const useServer = Boolean(activeSessionToken) && !isLocalOnlyMode.value
+    if (!isCapacitorNative() && !useServer) {
+      throw new Error('Vault session is not active.')
+    }
     let kekPin: Uint8Array | null = null
     let pinAuthKey: Uint8Array | null = null
     try {
-      const derived = await deriveServerPinKeys(pin, newSalt, kdfParams.value)
-      kekPin = derived.kekPin
-      pinAuthKey = derived.pinAuthKey
-      const wrappedMkPin = await wrapMasterKeyForServerPin(activeMk, kekPin, vaultId.value)
-      await api.setPin(
-        {
-          pinSalt: newSalt,
-          wrappedMkPin,
-          pinAuthKey,
-        },
-        activeSessionToken,
-      )
+      if (useServer) {
+        const newSalt = randomBytes(16)
+        const derived = await deriveServerPinKeys(pin, newSalt, kdfParams.value)
+        kekPin = derived.kekPin
+        pinAuthKey = derived.pinAuthKey
+        const wrappedMkPin = await wrapMasterKeyForServerPin(activeMk, kekPin, vaultId.value)
+        await api.setPin(
+          {
+            pinSalt: newSalt,
+            wrappedMkPin,
+            pinAuthKey,
+          },
+          activeSessionToken,
+        )
+        pinSalt.value = newSalt
+      }
       if (isCapacitorNative()) {
         await cryptoProvider.lockSessionWithPin(pin, activeMk, vaultId.value)
       }
-      pinSalt.value = newSalt
       hasPin.value = true
       hasActivePinWrapper.value = true
       pinRemainingAttempts.value = pinMaxAttempts.value
@@ -466,8 +711,45 @@ export const useSessionStore = defineStore('session', () => {
   }
 
   async function verifyCurrentPin(currentPin: string): Promise<boolean> {
-    if (!vaultId.value || !hasPin.value || pinSalt.value.byteLength !== 16) return false
+    if (!vaultId.value || !hasPin.value) return false
     if (Date.now() < pinLockoutUntil.value) return false
+
+    // Offline / local-only verification path on Capacitor Android APK.
+    if (
+      isCapacitorNative() &&
+      (isLocalOnlyMode.value || !isOnline.value || !activeSessionToken || pinSalt.value.byteLength !== 16)
+    ) {
+      let mk: Uint8Array | null = null
+      try {
+        mk = await cryptoProvider.unlockSessionWithPin(currentPin, vaultId.value)
+        pinFailedAttempts.value = 0
+        pinRemainingAttempts.value = pinMaxAttempts.value
+        pinLockoutUntil.value = 0
+        return true
+      } catch (err) {
+        const wipedByHardware = err instanceof Error && err.message.includes('WIPED_MAX_ATTEMPTS')
+        const nextFails = pinFailedAttempts.value + 1
+        pinFailedAttempts.value = nextFails
+        if (wipedByHardware || nextFails >= MAX_PIN_ATTEMPTS) {
+          await hardLogoutAndWipe(false)
+          hasPin.value = false
+          hasActivePinWrapper.value = false
+          pinRemainingAttempts.value = 0
+          errorMessage.value = 'PIN disabled after 5 failed attempts. Unlock with your Recovery Key.'
+          return false
+        }
+        pinRemainingAttempts.value = Math.max(0, MAX_PIN_ATTEMPTS - nextFails)
+        const delay = PIN_BACKOFF_MS[Math.min(nextFails, PIN_BACKOFF_MS.length - 1)] ?? 0
+        if (delay > 0) {
+          pinLockoutUntil.value = Date.now() + delay
+        }
+        return false
+      } finally {
+        zeroBytes(mk)
+      }
+    }
+
+    if (pinSalt.value.byteLength !== 16) return false
 
     let kekPin: Uint8Array | null = null
     let pinAuthKey: Uint8Array | null = null
@@ -550,8 +832,15 @@ export const useSessionStore = defineStore('session', () => {
       return 'backoff'
     }
 
-    // Native offline path via Android Keystore when offline
-    if (isCapacitorNative() && !isOnline.value && cryptoProvider.hasActivePinWrapper()) {
+    // Native offline/local-only path via Android Keystore
+    const hwAvailable =
+      isCapacitorNative() &&
+      (cryptoProvider.hasActivePinWrapper() || (await checkHardwarePinAvailable(vaultId.value)))
+    if (
+      isCapacitorNative() &&
+      hwAvailable &&
+      (isLocalOnlyMode.value || !isOnline.value || !serverUrl.value || pinSalt.value.byteLength !== 16)
+    ) {
       let restoredMk: Uint8Array | null = null
       try {
         restoredMk = await cryptoProvider.unlockSessionWithPin(pin, vaultId.value)
@@ -574,6 +863,7 @@ export const useSessionStore = defineStore('session', () => {
         if (wipedByHardware || nextFails >= MAX_PIN_ATTEMPTS) {
           await hardLogoutAndWipe(false)
           hasPin.value = false
+          hasActivePinWrapper.value = false
           pinRemainingAttempts.value = 0
           errorMessage.value = 'PIN disabled after 5 failed attempts. Unlock with your Recovery Key.'
           return 'wiped'
@@ -606,6 +896,18 @@ export const useSessionStore = defineStore('session', () => {
       const res = await api.createPinSession(pinAuthKey)
       restoredMk = await unwrapMasterKeyFromServerPin(res.wrappedMkPin, kekPin, vaultId.value)
       const subkeys = await deriveVaultSubkeys(restoredMk, vaultId.value)
+
+      if (isCapacitorNative()) {
+        try {
+          await cryptoProvider.lockSessionWithPin(pin, restoredMk, vaultId.value)
+        } catch {
+          // Non-fatal: server session is already active.
+        }
+        const existing = readApkLocalMeta()
+        if (existing && existing.vaultId === vaultId.value) {
+          saveApkLocalMeta({ ...existing, mode: 'server' })
+        }
+      }
 
       zeroActiveKeys()
       activeMk = restoredMk
@@ -648,10 +950,10 @@ export const useSessionStore = defineStore('session', () => {
     activeSessionToken = ''
     zeroActiveKeys()
     cryptoProvider.wipeAll()
-    if (isCapacitorNative()) {
+    if (isCapacitorNative() && !isLocalOnlyMode.value) {
       window.localStorage.removeItem(APK_VAULT_ID_KEY)
     }
-    hasActivePinWrapper.value = hasPin.value
+    hasActivePinWrapper.value = isCapacitorNative() ? false : hasPin.value
     pinFailedAttempts.value = 0
     pinLockoutUntil.value = 0
     useVaultStore().clearAll()
@@ -687,14 +989,19 @@ export const useSessionStore = defineStore('session', () => {
     webAuthnPrfSupported,
     isNative,
     isOnline,
+    isLocalOnlyMode,
     serverUrl,
     getApiClient,
     getSqliteAdapter,
     getOfflineWorker,
     updateServerUrl,
     getCryptoSession,
+    openNativeSetup,
+    startLocalOfflineBootstrap,
+    connectServerAndDetect,
     init,
     bootstrapVault,
+    bootstrapLocalVault,
     enrollPasskey,
     skipPasskeyOffer,
     unlockWithRecoveryKey,

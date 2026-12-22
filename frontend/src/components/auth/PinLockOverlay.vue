@@ -103,7 +103,7 @@ useKeyboardNumpad({
           class="text-label-md text-on-surface-variant hover:text-on-surface transition-colors duration-100"
           @click="session.switchToRecoveryUnlock()"
         >
-          Use Passkey / Recovery Key
+          {{ session.isNative ? 'Use Recovery Key' : 'Use Passkey / Recovery Key' }}
         </button>
       </section>
     </div>
