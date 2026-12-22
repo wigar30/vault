@@ -26,6 +26,10 @@
   --v-error-container: #FDF2F2;
   --v-on-error-container: #8F2626;
   --v-scrim: rgba(0, 0, 0, 0.4);
+  --v-safe-top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
+  --v-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px));
+  --v-safe-left: max(env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px));
+  --v-safe-right: max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px));
 }
 
 .dark {
@@ -100,9 +104,27 @@
   }
 
   body {
-    padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-top: var(--v-safe-top);
+    padding-bottom: var(--v-safe-bottom);
   }
+}
+
+/* Safe-area helpers for position: fixed UI (Android Edge-to-Edge / iOS home indicator) */
+.vault-fab-anchor {
+  bottom: calc(1.5rem + var(--v-safe-bottom));
+}
+.vault-toast-anchor {
+  bottom: calc(5.5rem + var(--v-safe-bottom));
+}
+.vault-sheet-footer {
+  padding-bottom: calc(1.5rem + var(--v-safe-bottom));
+}
+.vault-sheet-body-safe {
+  padding-bottom: calc(1.5rem + var(--v-safe-bottom));
+}
+.vault-fixed-safe {
+  padding-top: var(--v-safe-top);
+  padding-bottom: var(--v-safe-bottom);
 }
 
 /* Exact Stitch Typography Scale */

@@ -67,7 +67,7 @@ useKeyboardNumpad({
 </script>
 
 <template>
-  <div class="fixed inset-0 z-50 bg-surface text-on-surface flex flex-col">
+  <div class="fixed inset-0 z-50 bg-surface text-on-surface flex flex-col vault-fixed-safe">
     <div class="max-w-[480px] w-full mx-auto flex-1 flex flex-col px-page-margin py-6">
       <header class="flex justify-end">
         <button

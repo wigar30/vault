@@ -57,11 +57,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
         </div>
       </header>
 
-      <div class="flex-1 overflow-y-auto px-page-margin py-5">
+      <div
+        class="flex-1 overflow-y-auto px-page-margin py-5"
+        :class="{ 'vault-sheet-body-safe': !$slots.footer }"
+      >
         <slot />
       </div>
 
-      <div v-if="$slots.footer" class="px-page-margin pt-3 pb-6 border-t border-outline-variant shrink-0">
+      <div v-if="$slots.footer" class="px-page-margin pt-3 vault-sheet-footer border-t border-outline-variant shrink-0">
         <slot name="footer" />
       </div>
     </div>

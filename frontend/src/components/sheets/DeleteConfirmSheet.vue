@@ -25,7 +25,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
 
 <template>
   <div
-    class="fixed inset-0 z-[60] flex items-center justify-center px-4 bg-scrim"
+    class="fixed inset-0 z-[60] flex items-center justify-center px-4 bg-scrim vault-fixed-safe"
     @click.self="emit('cancel')"
   >
     <div

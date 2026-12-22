@@ -7,7 +7,7 @@ const emit = defineEmits<{
 </script>
 
 <template>
-  <div class="fixed inset-x-0 bottom-6 z-30 pointer-events-none">
+  <div class="fixed inset-x-0 vault-fab-anchor z-30 pointer-events-none">
     <div class="max-w-[480px] mx-auto px-page-margin flex justify-end">
       <button
         type="button"
