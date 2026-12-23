@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import VaultIcon from '@/components/common/VaultIcon.vue'
 import { useKeyboardNumpad } from '@/composables/useKeyboardNumpad'
 import { useSessionStore } from '@/stores/session'
@@ -59,6 +59,31 @@ function handleBackspace(): void {
   digits.value = digits.value.slice(0, -1)
 }
 
+async function handleBiometric(): Promise<void> {
+  if (submitting.value || !session.isNative || !session.biometricEnabled) return
+  submitting.value = true
+  isError.value = false
+  errorText.value = ''
+  const result = await session.unlockWithBiometric()
+  submitting.value = false
+  if (result === 'ok' || result === 'cancelled') {
+    return
+  }
+  if (result === 'invalidated') {
+    isError.value = true
+    errorText.value = 'Biometrics changed on device. Unlock with PIN to re-enable.'
+    return
+  }
+  isError.value = true
+  errorText.value = 'Biometric unlock failed. Use your PIN.'
+}
+
+onMounted(() => {
+  if (session.isNative && session.biometricEnabled) {
+    void handleBiometric()
+  }
+})
+
 useKeyboardNumpad({
   enabled: numpadEnabled,
   onDigit: (d) => void handleDigit(d),
@@ -94,8 +119,10 @@ useKeyboardNumpad({
       <section class="pb-6 flex flex-col items-center gap-6">
         <PinNumpad
           :disabled="submitting"
+          :show-biometric="session.isNative && session.biometricEnabled"
           @digit="handleDigit"
           @backspace="handleBackspace"
+          @biometric="handleBiometric"
         />
 
         <button

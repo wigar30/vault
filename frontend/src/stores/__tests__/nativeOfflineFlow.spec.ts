@@ -5,6 +5,9 @@ import { generateRecoveryKey } from '@/services/crypto'
 // In-memory state simulating AndroidKeyStore + native bridge + server meta API.
 const mockState = vi.hoisted(() => ({
   hwStore: new Map<string, { mkBase64: string; pinKekBase64: string; fails: number }>(),
+  bioStore: new Map<string, string>(),
+  bioAvailable: true,
+  bioNextError: '' as '' | 'BIOMETRIC_CANCELLED' | 'BIOMETRIC_INVALIDATED',
   storedApiBaseUrl: '',
   mockGetMeta: vi.fn(),
   mockSetPin: vi.fn(),
@@ -49,6 +52,35 @@ vi.mock('@/services/platform/nativeBridge', () => ({
     hasHardwareKey: vi.fn(async ({ vaultId }: { vaultId: string }) => ({ exists: mockState.hwStore.has(vaultId) })),
     wipeHardwareKey: vi.fn(async ({ vaultId }: { vaultId: string }) => {
       mockState.hwStore.delete(vaultId)
+      mockState.bioStore.delete(vaultId)
+    }),
+    getBiometricStatus: vi.fn(async ({ vaultId }: { vaultId: string }) => ({
+      available: mockState.bioAvailable,
+      enrolled: mockState.bioAvailable && mockState.bioStore.has(vaultId),
+    })),
+    enrollBiometricKey: vi.fn(async ({ vaultId, mkBase64 }: { vaultId: string; mkBase64: string }) => {
+      if (mockState.bioNextError) {
+        const err = mockState.bioNextError
+        mockState.bioNextError = ''
+        throw new Error(err)
+      }
+      mockState.bioStore.set(vaultId, mkBase64)
+    }),
+    unlockWithBiometric: vi.fn(async ({ vaultId }: { vaultId: string }) => {
+      if (mockState.bioNextError) {
+        const err = mockState.bioNextError
+        mockState.bioNextError = ''
+        if (err === 'BIOMETRIC_INVALIDATED') {
+          mockState.bioStore.delete(vaultId)
+        }
+        throw new Error(err)
+      }
+      const mkBase64 = mockState.bioStore.get(vaultId)
+      if (!mkBase64) throw new Error('NO_BIOMETRIC_KEY')
+      return { mkBase64 }
+    }),
+    wipeBiometricKey: vi.fn(async ({ vaultId }: { vaultId: string }) => {
+      mockState.bioStore.delete(vaultId)
     }),
     copySensitive: vi.fn(async () => {}),
   },
@@ -93,6 +125,9 @@ const APK_LOCAL_META_KEY = 'vault_apk_local_meta'
 describe('Capacitor APK Offline-First Flow (Opsi A)', () => {
   beforeEach(() => {
     mockState.hwStore.clear()
+    mockState.bioStore.clear()
+    mockState.bioAvailable = true
+    mockState.bioNextError = ''
     mockState.storedApiBaseUrl = ''
     window.localStorage.clear()
     mockState.mockGetMeta = vi.fn()
@@ -288,4 +323,64 @@ describe('Capacitor APK Offline-First Flow (Opsi A)', () => {
     expect(session.phase).toBe('pin-lock')
     expect(session.hasPin).toBe(true)
   })
+
+  it(
+    '7. enrolls, unlocks, cancels, invalidates, disables biometric unlock, and wipes on 5 wrong PINs',
+    async () => {
+      const session = useSessionStore()
+      const { formatted: recoveryKey } = generateRecoveryKey()
+      expect(await session.bootstrapLocalVault(recoveryKey)).toBe(true)
+      expect(await session.setupSessionPin('135790')).toBe(true)
+      const savedVaultId = session.vaultId
+
+      expect(session.biometricAvailable).toBe(true)
+      expect(session.biometricEnabled).toBe(false)
+
+      // Enroll biometric
+      expect(await session.enableBiometricUnlock()).toBe(true)
+      expect(session.biometricEnabled).toBe(true)
+      expect(mockState.bioStore.has(savedVaultId)).toBe(true)
+
+      // Lock -> cancel biometric stays on pin-lock -> unlock succeeds
+      await session.lockSession()
+      expect(session.phase).toBe('pin-lock')
+      mockState.bioNextError = 'BIOMETRIC_CANCELLED'
+      expect(await session.unlockWithBiometric()).toBe('cancelled')
+      expect(session.phase).toBe('pin-lock')
+      expect(session.biometricEnabled).toBe(true)
+
+      expect(await session.unlockWithBiometric()).toBe('ok')
+      expect(session.phase).toBe('unlocked')
+
+      // Invalidated biometric disables biometricEnabled cleanly
+      await session.lockSession()
+      mockState.bioNextError = 'BIOMETRIC_INVALIDATED'
+      expect(await session.unlockWithBiometric()).toBe('invalidated')
+      expect(session.biometricEnabled).toBe(false)
+      expect(session.phase).toBe('pin-lock')
+
+      // Unlock with PIN, re-enroll, then disable biometric (PIN must remain intact)
+      expect(await session.unlockSessionWithPin('135790')).toBe('ok')
+      expect(await session.enableBiometricUnlock()).toBe(true)
+      await session.disableBiometricUnlock()
+      expect(session.biometricEnabled).toBe(false)
+      expect(mockState.hwStore.has(savedVaultId)).toBe(true)
+
+      // Re-enroll, then 5 wrong PIN attempts must wipe BOTH PIN & biometric while keeping local meta
+      expect(await session.enableBiometricUnlock()).toBe(true)
+      await session.lockSession()
+      for (let i = 0; i < 4; i++) {
+        session.pinLockoutUntil = 0
+        expect(await session.unlockSessionWithPin('000000')).toBe('wrong')
+      }
+      session.pinLockoutUntil = 0
+      expect(await session.unlockSessionWithPin('000000')).toBe('wiped')
+      expect(session.phase).toBe('recovery-unlock')
+      expect(session.biometricEnabled).toBe(false)
+      expect(mockState.bioStore.has(savedVaultId)).toBe(false)
+      expect(mockState.hwStore.has(savedVaultId)).toBe(false)
+      expect(window.localStorage.getItem(APK_LOCAL_META_KEY)).toBeTruthy()
+    },
+    25_000,
+  )
 })

@@ -3,11 +3,13 @@ import VaultIcon from '@/components/common/VaultIcon.vue'
 
 defineProps<{
   disabled?: boolean
+  showBiometric?: boolean
 }>()
 
 const emit = defineEmits<{
   digit: [value: string]
   backspace: []
+  biometric: []
 }>()
 
 const rows = [
@@ -32,7 +34,17 @@ const rows = [
       </button>
     </template>
 
-    <div aria-hidden="true" />
+    <button
+      v-if="showBiometric"
+      type="button"
+      aria-label="Unlock with Biometrics"
+      :disabled="disabled"
+      class="h-16 w-16 mx-auto rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-container active:bg-surface-container-high transition-colors duration-100 disabled:opacity-40"
+      @click="emit('biometric')"
+    >
+      <VaultIcon name="fingerprint" :size="26" />
+    </button>
+    <div v-else aria-hidden="true" />
 
     <button
       type="button"

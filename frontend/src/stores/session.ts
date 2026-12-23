@@ -22,7 +22,7 @@ import {
   type KdfParamsConfig,
   type PasskeyHintItem,
 } from '@/services/crypto'
-import { getApiBaseUrl, isCapacitorNative, setApiBaseUrl } from '@/services/platform/nativeBridge'
+import { getApiBaseUrl, isCapacitorNative, setApiBaseUrl, VaultNativeSecurity } from '@/services/platform/nativeBridge'
 import { createCapacitorSqliteExecutor, SqliteStorageAdapter } from '@/services/storage/sqliteStorage'
 import { OfflineSyncWorker } from '@/services/sync/offlineSyncWorker'
 import { useToastStore } from './toast'
@@ -118,6 +118,23 @@ function zeroActiveKeys(): void {
   activeKIdx = null
 }
 
+function bytesToStdBase64(bytes: Uint8Array): string {
+  let binary = ''
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]!)
+  }
+  return btoa(binary)
+}
+
+function stdBase64ToBytes(b64: string): Uint8Array {
+  const binary = atob(b64)
+  const out = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i)
+  }
+  return out
+}
+
 function parseRemainingAttempts(message: string, fallback: number): number {
   const m = message.match(/(\d+)\s+attempts?\s+remaining/i)
   if (m && m[1]) {
@@ -143,6 +160,8 @@ export const useSessionStore = defineStore('session', () => {
   const errorMessage = ref('')
   const busy = ref(false)
   const webAuthnPrfSupported = ref(false)
+  const biometricAvailable = ref(false)
+  const biometricEnabled = ref(false)
   const isNative = ref(isCapacitorNative())
   const isOnline = ref(true)
   const isLocalOnlyMode = ref(false)
@@ -274,6 +293,24 @@ export const useSessionStore = defineStore('session', () => {
     }
   }
 
+  async function refreshBiometricStatus(targetVaultId = vaultId.value): Promise<{ available: boolean; enrolled: boolean }> {
+    if (!isCapacitorNative()) {
+      biometricAvailable.value = false
+      biometricEnabled.value = false
+      return { available: false, enrolled: false }
+    }
+    try {
+      const status = await VaultNativeSecurity.getBiometricStatus({ vaultId: targetVaultId })
+      biometricAvailable.value = Boolean(status.available)
+      biometricEnabled.value = Boolean(status.enrolled)
+      return { available: biometricAvailable.value, enrolled: biometricEnabled.value }
+    } catch {
+      biometricAvailable.value = false
+      biometricEnabled.value = false
+      return { available: false, enrolled: false }
+    }
+  }
+
   async function init(): Promise<void> {
     phase.value = 'loading'
     errorMessage.value = ''
@@ -283,11 +320,15 @@ export const useSessionStore = defineStore('session', () => {
     if (isCapacitorNative()) {
       const localMeta = readApkLocalMeta()
       const savedVaultId = localMeta?.vaultId || window.localStorage.getItem(APK_VAULT_ID_KEY) || ''
-      if (savedVaultId && (await checkHardwarePinAvailable(savedVaultId))) {
+      const [hwPinReady, bioStatus] = await Promise.all([
+        savedVaultId ? checkHardwarePinAvailable(savedVaultId) : Promise.resolve(false),
+        refreshBiometricStatus(savedVaultId),
+      ])
+      if (savedVaultId && (hwPinReady || bioStatus.enrolled)) {
         vaultId.value = savedVaultId
         isBootstrapped.value = true
-        hasPin.value = true
-        hasActivePinWrapper.value = true
+        hasPin.value = hwPinReady
+        hasActivePinWrapper.value = hwPinReady
         isLocalOnlyMode.value = localMeta?.mode === 'local' || !serverUrl.value
         if (localMeta) {
           recoverySalt.value = base64UrlToBytes(localMeta.recoverySaltB64Url)
@@ -556,6 +597,7 @@ export const useSessionStore = defineStore('session', () => {
         await useVaultStore().fullSync()
 
         const hwPin = await checkHardwarePinAvailable(localMeta.vaultId)
+        await refreshBiometricStatus(localMeta.vaultId)
         hasPin.value = hwPin
         hasActivePinWrapper.value = hwPin
         phase.value = hwPin ? 'unlocked' : 'pin-setup'
@@ -595,6 +637,9 @@ export const useSessionStore = defineStore('session', () => {
 
       const vaultStore = useVaultStore()
       await vaultStore.fullSync()
+      if (isCapacitorNative()) {
+        await refreshBiometricStatus(vaultId.value)
+      }
 
       // Go straight to Home if PIN is already configured; only prompt PIN setup when none exists (e.g. after 5-attempt wipe).
       phase.value = hasPin.value ? 'unlocked' : 'pin-setup'
@@ -679,6 +724,7 @@ export const useSessionStore = defineStore('session', () => {
       }
       if (isCapacitorNative()) {
         await cryptoProvider.lockSessionWithPin(pin, activeMk, vaultId.value)
+        await refreshBiometricStatus(vaultId.value)
       }
       hasPin.value = true
       hasActivePinWrapper.value = true
@@ -855,6 +901,7 @@ export const useSessionStore = defineStore('session', () => {
         errorMessage.value = ''
         phase.value = 'unlocked'
         await useVaultStore().fullSync()
+        await refreshBiometricStatus(vaultId.value)
         return 'ok'
       } catch (err) {
         const wipedByHardware = err instanceof Error && err.message.includes('WIPED_MAX_ATTEMPTS')
@@ -903,6 +950,7 @@ export const useSessionStore = defineStore('session', () => {
         } catch {
           // Non-fatal: server session is already active.
         }
+        await refreshBiometricStatus(vaultId.value)
         const existing = readApkLocalMeta()
         if (existing && existing.vaultId === vaultId.value) {
           saveApkLocalMeta({ ...existing, mode: 'server' })
@@ -945,13 +993,93 @@ export const useSessionStore = defineStore('session', () => {
     }
   }
 
+  async function enableBiometricUnlock(): Promise<boolean> {
+    if (!isCapacitorNative() || !activeMk || !vaultId.value) return false
+    busy.value = true
+    errorMessage.value = ''
+    try {
+      await VaultNativeSecurity.enrollBiometricKey({
+        vaultId: vaultId.value,
+        mkBase64: bytesToStdBase64(activeMk),
+      })
+      biometricEnabled.value = true
+      biometricAvailable.value = true
+      useToastStore().show('Biometric enabled')
+      return true
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (!msg.includes('BIOMETRIC_CANCELLED')) {
+        errorMessage.value = msg.includes('BIOMETRIC_UNAVAILABLE')
+          ? 'No strong biometric enrolled on this device.'
+          : 'Unable to enable biometric unlock.'
+      }
+      return false
+    } finally {
+      busy.value = false
+    }
+  }
+
+  async function disableBiometricUnlock(): Promise<void> {
+    if (!isCapacitorNative() || !vaultId.value) return
+    try {
+      await VaultNativeSecurity.wipeBiometricKey({ vaultId: vaultId.value })
+    } catch {
+      // Best-effort cleanup.
+    }
+    biometricEnabled.value = false
+    useToastStore().show('Biometric disabled')
+  }
+
+  async function unlockWithBiometric(): Promise<'ok' | 'cancelled' | 'invalidated' | 'error'> {
+    if (!isCapacitorNative() || !vaultId.value) return 'error'
+    let restoredMk: Uint8Array | null = null
+    try {
+      const res = await VaultNativeSecurity.unlockWithBiometric({ vaultId: vaultId.value })
+      restoredMk = stdBase64ToBytes(res.mkBase64)
+      const subkeys = await deriveVaultSubkeys(restoredMk, vaultId.value)
+
+      zeroActiveKeys()
+      activeMk = restoredMk
+      restoredMk = null
+      activeKEnc = subkeys.kEnc
+      activeKIdx = subkeys.kIdx
+      pinFailedAttempts.value = 0
+      pinLockoutUntil.value = 0
+      errorMessage.value = ''
+      phase.value = 'unlocked'
+      await useVaultStore().fullSync()
+      return 'ok'
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (msg.includes('BIOMETRIC_CANCELLED')) {
+        return 'cancelled'
+      }
+      if (msg.includes('BIOMETRIC_INVALIDATED') || msg.includes('NO_BIOMETRIC_KEY')) {
+        biometricEnabled.value = false
+        return 'invalidated'
+      }
+      return 'error'
+    } finally {
+      zeroBytes(restoredMk)
+    }
+  }
+
   async function hardLogoutAndWipe(keepalive = false): Promise<void> {
     const tokenToRevoke = activeSessionToken
+    const currentVaultId = vaultId.value
     activeSessionToken = ''
     zeroActiveKeys()
     cryptoProvider.wipeAll()
-    if (isCapacitorNative() && !isLocalOnlyMode.value) {
-      window.localStorage.removeItem(APK_VAULT_ID_KEY)
+    if (isCapacitorNative()) {
+      biometricEnabled.value = false
+      if (currentVaultId) {
+        void VaultNativeSecurity.wipeBiometricKey({ vaultId: currentVaultId }).catch(() => {
+          // Best-effort cleanup.
+        })
+      }
+      if (!isLocalOnlyMode.value) {
+        window.localStorage.removeItem(APK_VAULT_ID_KEY)
+      }
     }
     hasActivePinWrapper.value = isCapacitorNative() ? false : hasPin.value
     pinFailedAttempts.value = 0
@@ -987,6 +1115,8 @@ export const useSessionStore = defineStore('session', () => {
     errorMessage,
     busy,
     webAuthnPrfSupported,
+    biometricAvailable,
+    biometricEnabled,
     isNative,
     isOnline,
     isLocalOnlyMode,
@@ -1006,6 +1136,9 @@ export const useSessionStore = defineStore('session', () => {
     skipPasskeyOffer,
     unlockWithRecoveryKey,
     unlockWithPasskey,
+    enableBiometricUnlock,
+    disableBiometricUnlock,
+    unlockWithBiometric,
     setupSessionPin,
     verifyCurrentPin,
     changeSessionPin,

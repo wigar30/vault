@@ -15,6 +15,10 @@ export interface VaultNativeSecurityPlugin {
   }): Promise<{ mkBase64: string }>
   hasHardwareKey(options: { vaultId: string }): Promise<{ exists: boolean }>
   wipeHardwareKey(options: { vaultId: string }): Promise<void>
+  getBiometricStatus(options: { vaultId: string }): Promise<{ available: boolean; enrolled: boolean }>
+  enrollBiometricKey(options: { vaultId: string; mkBase64: string }): Promise<void>
+  unlockWithBiometric(options: { vaultId: string }): Promise<{ mkBase64: string }>
+  wipeBiometricKey(options: { vaultId: string }): Promise<void>
   copySensitive(options: { text: string }): Promise<void>
 }
 

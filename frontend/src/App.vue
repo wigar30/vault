@@ -87,6 +87,7 @@ const showHistorySheet = ref(false)
 const showChangePinSheet = ref(false)
 const showPinSetupInSession = ref(false)
 const showConflictSheet = ref(false)
+const biometricPromptDismissed = ref(false)
 
 const deleteTarget = ref<
   | { kind: 'app'; app: ApplicationEntity }
@@ -223,6 +224,14 @@ async function handleEnablePasskey(): Promise<void> {
   }
 }
 
+async function handleToggleBiometric(): Promise<void> {
+  if (session.biometricEnabled) {
+    await session.disableBiometricUnlock()
+  } else {
+    await session.enableBiometricUnlock()
+  }
+}
+
 async function handleLock(): Promise<void> {
   editMode.value = false
   reorderMode.value = false
@@ -318,8 +327,8 @@ onMounted(() => {
         :matching-groups="vault.matchStats.matchingGroups"
       />
 
-      <!-- Edit Mode Toolbar: Reorder Groups & Lock -->
-      <div v-if="editMode" class="flex items-center gap-2 mb-6">
+      <!-- Edit Mode Toolbar: Reorder Groups, Biometric & Lock -->
+      <div v-if="editMode" class="flex flex-wrap items-center gap-2 mb-6">
         <button
           type="button"
           class="inline-flex items-center gap-1.5 h-9 px-3 rounded-[8px] border text-label-md transition-colors"
@@ -335,6 +344,22 @@ onMounted(() => {
         </button>
 
         <button
+          v-if="session.isNative && session.biometricAvailable"
+          type="button"
+          :disabled="session.busy"
+          class="inline-flex items-center gap-1.5 h-9 px-3 rounded-[8px] border text-label-md transition-colors disabled:opacity-50"
+          :class="
+            session.biometricEnabled
+              ? 'bg-primary text-on-primary border-primary'
+              : 'bg-surface text-on-surface border-outline-variant hover:bg-surface-container-low'
+          "
+          @click="handleToggleBiometric"
+        >
+          <VaultIcon name="fingerprint" :size="16" />
+          {{ session.biometricEnabled ? 'Biometric On' : 'Enable Biometric' }}
+        </button>
+
+        <button
           type="button"
           class="inline-flex items-center gap-1.5 h-9 px-3 rounded-[8px] border border-outline-variant text-label-md text-on-surface hover:bg-surface-container-low transition-colors"
           @click="handleLock"
@@ -342,6 +367,41 @@ onMounted(() => {
           <VaultIcon name="lock" :size="16" />
           Lock
         </button>
+      </div>
+
+      <!-- Optional One-Line Biometric Prompt (Capacitor Android APK) -->
+      <div
+        v-if="
+          session.isNative &&
+          session.biometricAvailable &&
+          !session.biometricEnabled &&
+          !biometricPromptDismissed &&
+          !editMode
+        "
+        class="mb-4 rounded-[10px] bg-secondary-container text-on-secondary-container px-3.5 py-2 text-label-sm flex items-center justify-between gap-2"
+      >
+        <div class="flex items-center gap-2 min-w-0">
+          <VaultIcon name="fingerprint" :size="16" />
+          <span class="truncate">Enable fingerprint unlock</span>
+        </div>
+        <div class="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            :disabled="session.busy"
+            class="px-2 py-1 font-medium text-on-surface underline disabled:opacity-50"
+            @click="session.enableBiometricUnlock()"
+          >
+            Enable
+          </button>
+          <button
+            type="button"
+            aria-label="Dismiss fingerprint prompt"
+            class="inline-flex items-center justify-center w-6 h-6 rounded-full text-on-surface-variant hover:bg-surface-container-high"
+            @click="biometricPromptDismissed = true"
+          >
+            <VaultIcon name="close" :size="14" />
+          </button>
+        </div>
       </div>
 
       <!-- Offline / Pending Sync Outbox Banner (Capacitor APK offline-first) -->
