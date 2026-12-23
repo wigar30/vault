@@ -579,12 +579,15 @@ public class VaultNativeSecurityPlugin extends Plugin {
             return;
         }
         ClipData clip = ClipData.newPlainText("Vault", text);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        boolean systemToastShown = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU;
+        if (systemToastShown) {
             PersistableBundle extras = new PersistableBundle();
             extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
             clip.getDescription().setExtras(extras);
         }
         clipboard.setPrimaryClip(clip);
-        call.resolve();
+        JSObject ret = new JSObject();
+        ret.put("systemToastShown", systemToastShown);
+        call.resolve(ret);
     }
 }

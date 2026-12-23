@@ -82,7 +82,7 @@ vi.mock('@/services/platform/nativeBridge', () => ({
     wipeBiometricKey: vi.fn(async ({ vaultId }: { vaultId: string }) => {
       mockState.bioStore.delete(vaultId)
     }),
-    copySensitive: vi.fn(async () => {}),
+    copySensitive: vi.fn(async () => ({ systemToastShown: true })),
   },
 }))
 

@@ -19,7 +19,7 @@ export interface VaultNativeSecurityPlugin {
   enrollBiometricKey(options: { vaultId: string; mkBase64: string }): Promise<void>
   unlockWithBiometric(options: { vaultId: string }): Promise<{ mkBase64: string }>
   wipeBiometricKey(options: { vaultId: string }): Promise<void>
-  copySensitive(options: { text: string }): Promise<void>
+  copySensitive(options: { text: string }): Promise<{ systemToastShown?: boolean }>
 }
 
 export const VaultNativeSecurity = registerPlugin<VaultNativeSecurityPlugin>('VaultNativeSecurity')

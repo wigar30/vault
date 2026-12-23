@@ -9,15 +9,19 @@ export function useVaultClipboard() {
   async function copyText(value: string, label = 'Copied'): Promise<boolean> {
     if (!value) return false
     try {
+      let systemToastShown = false
       if (isCapacitorNative()) {
-        await VaultNativeSecurity.copySensitive({ text: value })
+        const res = await VaultNativeSecurity.copySensitive({ text: value })
+        systemToastShown = Boolean(res?.systemToastShown)
         void triggerLightHaptic()
       } else if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
         await navigator.clipboard.writeText(value)
       } else {
         fallbackCopy(value)
       }
-      toast.show(label, 1500)
+      if (!systemToastShown) {
+        toast.show(label, 1500)
+      }
       return true
     } catch {
       try {
