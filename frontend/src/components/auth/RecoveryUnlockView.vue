@@ -34,7 +34,10 @@ async function handlePasskey(): Promise<void> {
   <div class="min-h-screen bg-surface text-on-surface flex flex-col">
     <main class="max-w-[480px] w-full mx-auto flex-1 flex flex-col px-page-margin py-8">
       <header class="flex items-center justify-between mb-8">
-        <span class="text-headline-lg text-on-surface">Vault</span>
+        <span class="text-headline-lg text-on-surface inline-flex items-center gap-2.5">
+          <VaultIcon name="vault_logo" :size="28" class="text-on-surface" />
+          <span>Vault</span>
+        </span>
         <button
           type="button"
           aria-label="Toggle dark mode"

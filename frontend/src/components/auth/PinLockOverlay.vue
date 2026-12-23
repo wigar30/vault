@@ -106,6 +106,7 @@ useKeyboardNumpad({
       </header>
 
       <section class="flex-1 flex flex-col items-center justify-center text-center">
+        <VaultIcon name="vault_logo" :size="36" class="text-on-surface mb-4" />
         <h1 class="text-headline-md text-on-surface mb-2">Enter PIN</h1>
         <p class="text-label-md text-on-surface-variant mb-6">Vault</p>
 

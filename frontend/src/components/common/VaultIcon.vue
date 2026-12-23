@@ -24,6 +24,7 @@ export type VaultIconName =
   | 'refresh'
   | 'search'
   | 'swap_vert'
+  | 'vault_logo'
 
 const props = withDefaults(
   defineProps<{

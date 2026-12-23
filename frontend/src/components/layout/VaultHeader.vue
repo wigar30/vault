@@ -17,8 +17,9 @@ const theme = useThemeStore()
 
 <template>
   <header class="flex items-center justify-between mb-5 pt-1">
-    <h1 class="text-headline-lg text-on-surface select-none">
-      {{ editMode ? 'Edit Mode' : 'Vault' }}
+    <h1 class="text-headline-lg text-on-surface select-none flex items-center gap-2.5">
+      <VaultIcon v-if="!editMode" name="vault_logo" :size="28" class="text-on-surface" />
+      <span>{{ editMode ? 'Edit Mode' : 'Vault' }}</span>
     </h1>
 
     <div v-if="!editMode" class="flex items-center gap-1">
