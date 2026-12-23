@@ -108,7 +108,7 @@ public class VaultNativeSecurityPlugin extends Plugin {
                 builder.setIsStrongBoxBacked(true);
                 kg.init(builder.build());
                 return kg.generateKey();
-            } catch (StrongBoxUnavailableException | ProviderException ignored) {
+            } catch (ProviderException ignored) {
                 builder.setIsStrongBoxBacked(false);
             }
         }
