@@ -383,4 +383,84 @@ describe('Capacitor APK Offline-First Flow (Opsi A)', () => {
     },
     25_000,
   )
+
+  it(
+    '8. covers native setup, server-mode meta refresh/offline fallback, connect error, and biometric error branches',
+    async () => {
+      const session = useSessionStore()
+      await session.init()
+      session.startLocalOfflineBootstrap()
+      session.openNativeSetup()
+      expect(session.phase).toBe('apk-setup')
+
+      // connectServerAndDetect network failure stays on apk-setup
+      mockState.mockGetMeta.mockRejectedValueOnce(new Error('timeout'))
+      expect(await session.connectServerAndDetect('https://vault.example.com')).toBe(false)
+      expect(session.phase).toBe('apk-setup')
+      expect(session.errorMessage).toBe('timeout')
+
+      // Server-mode localMeta refresh on init() (online success)
+      window.localStorage.setItem(
+        APK_LOCAL_META_KEY,
+        JSON.stringify({
+          vaultId: '01950f3c-4e1a-7b88-9c10-2a44f1234567',
+          recoverySaltB64Url: 'AQEBAQEBAQEBAQEBAQEBAQ',
+          wrappedMkRecoveryB64Url: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+          kdfParams: { algorithm: 'argon2id', memoryKiB: 1024, iterations: 1, parallelism: 1 },
+          mode: 'server',
+        }),
+      )
+      mockState.storedApiBaseUrl = 'https://vault.example.com'
+      session.updateServerUrl('https://vault.example.com')
+      mockState.mockGetMeta.mockResolvedValueOnce({
+        isBootstrapped: true,
+        vaultId: '01950f3c-4e1a-7b88-9c10-2a44f1234567',
+        recoverySalt: new Uint8Array(16).fill(1),
+        kdfParams: { memoryKib: 1024, iterations: 1, parallelism: 1 },
+        passkeyHints: [],
+        hasPin: true,
+        pinSalt: new Uint8Array(16).fill(2),
+        pinMaxAttempts: 5,
+        pinRemainingAttempts: 5,
+      })
+      await session.init()
+      expect(session.phase).toBe('pin-lock')
+
+      // Server-mode localMeta offline fallback on init()
+      mockState.mockGetMeta.mockRejectedValueOnce(new Error('offline'))
+      await session.init()
+      expect(session.phase).toBe('recovery-unlock')
+
+      // Biometric enroll/unlock error branches
+      window.localStorage.clear()
+      const { formatted: recoveryKey } = generateRecoveryKey()
+      expect(await session.bootstrapLocalVault(recoveryKey)).toBe(true)
+      mockState.bioNextError = 'BIOMETRIC_CANCELLED'
+      expect(await session.enableBiometricUnlock()).toBe(false)
+      expect(session.errorMessage).toBe('')
+
+      mockState.bioNextError = 'BIOMETRIC_UNAVAILABLE' as never
+      expect(await session.enableBiometricUnlock()).toBe(false)
+      expect(session.errorMessage).toMatch(/No strong biometric/i)
+
+      mockState.bioNextError = 'OTHER_ERR' as never
+      expect(await session.enableBiometricUnlock()).toBe(false)
+      expect(session.errorMessage).toMatch(/Unable to enable/i)
+
+      mockState.bioNextError = 'OTHER_ERR' as never
+      expect(await session.unlockWithBiometric()).toBe('error')
+
+      // Verify offline current PIN 5x wipe
+      expect(await session.setupSessionPin('112233')).toBe(true)
+      for (let i = 0; i < 4; i++) {
+        session.pinLockoutUntil = 0
+        expect(await session.verifyCurrentPin('000000')).toBe(false)
+      }
+      session.pinLockoutUntil = 0
+      expect(await session.verifyCurrentPin('000000')).toBe(false)
+      expect(session.phase).toBe('recovery-unlock')
+      expect(session.hasPin).toBe(false)
+    },
+    25_000,
+  )
 })

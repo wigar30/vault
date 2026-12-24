@@ -31,7 +31,7 @@ func testDBURL() string {
 
 func truncateAll(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	t.Helper()
-	_, err := pool.Exec(ctx, `TRUNCATE TABLE vault_records, auth_sessions, passkey_credentials, vault_meta; ALTER SEQUENCE vault_sync_seq RESTART WITH 1;`)
+	_, err := pool.Exec(ctx, `TRUNCATE TABLE vault_records, auth_sessions, passkey_credentials, pin_credentials, vault_meta; ALTER SEQUENCE vault_sync_seq RESTART WITH 1;`)
 	if err != nil {
 		t.Fatalf("truncate tables: %v", err)
 	}
@@ -72,6 +72,9 @@ func TestFullBackendProtobufAndPostgresIntegration(t *testing.T) {
 
 	pool, err := infra.NewPostgresPool(ctx, testDBURL())
 	if err != nil {
+		if os.Getenv("TEST_DATABASE_URL") == "" {
+			t.Skipf("skipping postgres integration test (TEST_DATABASE_URL unset and default DB unavailable): %v", err)
+		}
 		t.Fatalf("connect test postgres: %v", err)
 	}
 	defer pool.Close()

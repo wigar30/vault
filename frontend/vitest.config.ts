@@ -13,5 +13,20 @@ export default defineConfig({
     environment: 'jsdom',
     globals: true,
     include: ['src/**/*.spec.ts'],
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'text-summary'],
+      include: ['src/services/**/*.ts', 'src/stores/**/*.ts', 'src/composables/**/*.ts'],
+      exclude: [
+        'src/**/__tests__/**',
+        'src/**/*.spec.ts',
+        'src/services/crypto/index.ts',
+        'src/services/crypto/types.ts',
+      ],
+      thresholds: {
+        statements: 95,
+        lines: 95,
+      },
+    },
   },
 })

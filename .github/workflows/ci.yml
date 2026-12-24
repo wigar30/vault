@@ -1,0 +1,80 @@
+name: CI — Tests & Coverage
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-test:
+    name: Backend Tests (>=95% Core)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Run unit tests and enforce >=95% coverage
+        run: |
+          go test -v -coverprofile="$RUNNER_TEMP/be-coverage.out" ./internal/usecase/... ./internal/adapter/http/...
+          go tool cover -func="$RUNNER_TEMP/be-coverage.out"
+          total=$(go tool cover -func="$RUNNER_TEMP/be-coverage.out" | awk '/^total:/ {gsub("%","",$3); print $3}')
+          echo "Backend core statement coverage: ${total}%"
+          awk -v cov="$total" 'BEGIN { if (cov + 0 < 95.0) { print "Coverage below 95% threshold: " cov "%"; exit 1 } }'
+
+      - name: Build server binary
+        run: go build -buildvcs=false -o "$RUNNER_TEMP/vault-server" ./cmd/server
+
+  frontend-test:
+    name: Frontend Tests (>=95% Core) & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 12
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: 'pnpm'
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm --dir frontend install --frozen-lockfile
+
+      - name: Run unit tests with >=95% coverage threshold
+        run: pnpm --dir frontend run test:coverage
+
+      - name: Typecheck
+        run: pnpm --dir frontend run typecheck
+
+      - name: Build
+        run: pnpm --dir frontend run build
